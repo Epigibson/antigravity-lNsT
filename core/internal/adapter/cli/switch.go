@@ -1,0 +1,291 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+
+	"github.com/nexus-dev/nexus/internal/adapter/audit"
+	"github.com/nexus-dev/nexus/internal/adapter/config"
+	"github.com/nexus-dev/nexus/internal/adapter/executor"
+	"github.com/nexus-dev/nexus/internal/adapter/repository"
+	"github.com/nexus-dev/nexus/internal/domain"
+	"github.com/nexus-dev/nexus/internal/port"
+	"github.com/nexus-dev/nexus/internal/service"
+	"github.com/spf13/cobra"
+)
+
+func newSwitchCmd() *cobra.Command {
+	var envName string
+
+	cmd := &cobra.Command{
+		Use:   "switch <project-name>",
+		Short: "🔄 Switch your entire development context to a project",
+		Long: `Switch all CLI tools, environment variables, and Git state to match
+the specified project and environment. This is the core command of Nexus.
+
+If you are authenticated (run 'nexus login' first), the project
+configuration is fetched from the cloud API. Otherwise, it reads from
+a local nexus.yaml file.
+
+Example:
+  nexus switch my-saas-app --env production
+  nexus switch client-dashboard --env staging
+  nexus switch personal-blog`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if envName == "" {
+				envName = "development"
+			}
+
+			fmt.Print(banner)
+
+			// ── Try cloud mode first (if authenticated) ──
+			client := repository.NewAPIClient(getAPIURL())
+			if client.IsAuthenticated() && len(args) > 0 {
+				projectSlug := args[0]
+				fmt.Printf("  ☁️  Cloud mode — fetching project '%s'\n", projectSlug)
+
+				project, err := client.GetProject(projectSlug)
+				if err != nil {
+					fmt.Printf("  ⚠️  Cloud fetch failed: %v\n", err)
+					fmt.Println("  Falling back to local config...")
+					return switchLocal(args, envName)
+				}
+
+				return switchFromAPI(project, envName)
+			}
+
+			// ── Local mode (YAML file) ──
+			return switchLocal(args, envName)
+		},
+	}
+
+	cmd.Flags().StringVarP(&envName, "env", "e", "development", "Target environment (development, staging, production)")
+
+	return cmd
+}
+
+// switchFromAPI performs a switch using data fetched from the Nexus API.
+func switchFromAPI(projectDTO *repository.ProjectDTO, envName string) error {
+	// Find the target environment
+	var targetEnv *repository.EnvironmentDTO
+	for _, env := range projectDTO.Environments {
+		if env.Name == envName {
+			targetEnv = &env
+			break
+		}
+	}
+	if targetEnv == nil {
+		available := make([]string, 0, len(projectDTO.Environments))
+		for _, e := range projectDTO.Environments {
+			available = append(available, e.Name)
+		}
+		return fmt.Errorf("environment '%s' not found (available: %v)", envName, available)
+	}
+
+	fmt.Printf("  🚀 Switching context → \033[1;36m%s\033[0m / \033[1;33m%s\033[0m\n\n",
+		projectDTO.Name, envName)
+
+	// Build CLI profilers
+	allProfilers := executor.AllProfilers()
+	profilerMap := make(map[string]port.CLIProfiler)
+	for _, p := range allProfilers {
+		profilerMap[p.ToolName()] = p
+	}
+
+	results := make([]string, 0)
+
+	// ── Inject env vars FIRST (tokens needed by profilers) ──
+	if len(targetEnv.EnvVars) > 0 {
+		for key, value := range targetEnv.EnvVars {
+			os.Setenv(key, value)
+		}
+	}
+
+	// ── Switch CLI profiles ──
+	for _, profile := range targetEnv.CLIProfiles {
+		profiler, ok := profilerMap[profile.Tool]
+		if !ok {
+			results = append(results, fmt.Sprintf("  ⏭️  %s — no profiler registered", profile.Tool))
+			continue
+		}
+
+		if !profiler.IsInstalled() {
+			results = append(results, fmt.Sprintf("  ⏭️  %s — CLI not installed", profile.Tool))
+			continue
+		}
+
+		domainProfile := domain.CLIProfile{
+			Tool:    profile.Tool,
+			Account: profile.Account,
+			Org:     profile.Org,
+			Region:  profile.Region,
+			Extra:   profile.Extra,
+		}
+
+		err := profiler.Switch(domainProfile)
+		if err != nil {
+			results = append(results, fmt.Sprintf("  ❌ %s — %v", profile.Tool, err))
+		} else {
+			results = append(results, fmt.Sprintf("  ✅ %s → %s", profile.Tool, profile.Account))
+		}
+	}
+
+	// ── Apply environment variables ──
+	shellEmitter := executor.DetectShellEmitter()
+	var shellLines []string
+
+	if len(targetEnv.EnvVars) > 0 {
+		shellLines = append(shellLines, shellEmitter.EmitComment(
+			fmt.Sprintf("Nexus: %s → %s", projectDTO.Name, envName)))
+		shellLines = append(shellLines, "")
+
+		for key, value := range targetEnv.EnvVars {
+			shellLines = append(shellLines, shellEmitter.EmitSetEnv(key, value))
+		}
+		results = append(results, fmt.Sprintf("  ✅ env vars — %d variables set", len(targetEnv.EnvVars)))
+	}
+
+	// ── Git branch ──
+	if targetEnv.GitBranch != "" {
+		results = append(results, fmt.Sprintf("  📌 git branch — %s", targetEnv.GitBranch))
+	}
+
+	// ── Display results ──
+	fmt.Println("  ─────────────────────────────────────────")
+	for _, r := range results {
+		fmt.Println(r)
+	}
+	fmt.Println("  ─────────────────────────────────────────")
+
+	if len(results) == 0 {
+		fmt.Println("  (no profiles configured for this environment)")
+	}
+
+	fmt.Printf("\n  ✅ \033[1;32mContext switch complete!\033[0m\n")
+
+	// Output shell script
+	if len(shellLines) > 0 {
+		shellScript := strings.Join(shellLines, "\n")
+		fmt.Println("\n  📋 To apply environment variables, run:")
+		fmt.Println("  ─────────────────────────────────────────")
+		for _, line := range strings.Split(shellScript, "\n") {
+			if strings.TrimSpace(line) != "" {
+				fmt.Printf("  %s\n", line)
+			}
+		}
+		fmt.Println("  ─────────────────────────────────────────")
+
+		home, _ := os.UserHomeDir()
+		ext := ".sh"
+		if runtime.GOOS == "windows" {
+			ext = ".ps1"
+		}
+		scriptPath := home + "/.nexus/last_switch" + ext
+		os.MkdirAll(home+"/.nexus", 0700)
+		os.WriteFile(scriptPath, []byte(shellScript), 0600)
+		fmt.Printf("\n  💡 Or source it directly:\n")
+		fmt.Printf("     . %s\n", scriptPath)
+	}
+
+	// ── Push audit log to API ──
+	client := repository.NewAPIClient(getAPIURL())
+	_ = client.PushAudit(repository.AuditEntryDTO{
+		Action:      "switch",
+		ProjectName: projectDTO.Name,
+		Environment: envName,
+		Message:     fmt.Sprintf("Switched to %s/%s", projectDTO.Slug, envName),
+		Success:     true,
+	})
+
+	return nil
+}
+
+// switchLocal performs a switch using the local YAML configuration file.
+func switchLocal(args []string, envName string) error {
+	orch, err := buildOrchestrator()
+	if err != nil {
+		return err
+	}
+
+	configPath := cfgFile
+	if len(args) > 0 {
+		_ = args[0] // Future: resolve project name to config path
+	}
+
+	fmt.Printf("  🚀 Switching context → \033[1;36m%s\033[0m (local)\n\n", envName)
+
+	result, err := orch.Switch(configPath, envName)
+	if err != nil {
+		return fmt.Errorf("switch failed: %w", err)
+	}
+
+	fmt.Println("  ─────────────────────────────────────────")
+	for _, sr := range result.SkillResults {
+		fmt.Printf("  %s\n", sr.Summary())
+	}
+	fmt.Println("  ─────────────────────────────────────────")
+
+	if result.Success {
+		fmt.Printf("\n  ✅ \033[1;32mContext switch complete!\033[0m (%dms)\n", result.TotalDuration.Milliseconds())
+	} else {
+		fmt.Printf("\n  ⚠️  \033[1;33mContext switch completed with warnings\033[0m (%dms)\n", result.TotalDuration.Milliseconds())
+	}
+
+	if result.ShellScript != "" {
+		fmt.Println("\n  📋 To apply environment variables, run:")
+		fmt.Println("  ─────────────────────────────────────────")
+		for _, line := range strings.Split(result.ShellScript, "\n") {
+			if strings.TrimSpace(line) != "" {
+				fmt.Printf("  %s\n", line)
+			}
+		}
+		fmt.Println("  ─────────────────────────────────────────")
+
+		home, _ := os.UserHomeDir()
+		ext := ".sh"
+		if runtime.GOOS == "windows" {
+			ext = ".ps1"
+		}
+		scriptPath := home + "/.nexus/last_switch" + ext
+		os.WriteFile(scriptPath, []byte(result.ShellScript), 0600)
+		fmt.Printf("\n  💡 Or source it directly:\n")
+		fmt.Printf("     . %s\n", scriptPath)
+	}
+
+	return nil
+}
+
+// buildOrchestrator wires up all adapters and creates the orchestrator.
+func buildOrchestrator() (*service.Orchestrator, error) {
+	reader := config.NewYAMLReader()
+
+	envInjector := executor.NewEnvInjector()
+	gitSwitcher := executor.NewGitSwitcher()
+	scriptRunner := executor.NewScriptRunner()
+
+	allProfilers := executor.AllProfilers()
+	cliProfilers := make([]port.CLIProfiler, 0, len(allProfilers))
+	for _, p := range allProfilers {
+		cliProfilers = append(cliProfilers, p)
+	}
+
+	auditLogger, err := audit.NewFileLogger()
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize audit logger: %w", err)
+	}
+
+	shellEmitter := executor.DetectShellEmitter()
+
+	orch := service.NewOrchestrator(service.OrchestratorConfig{
+		ConfigReader:  reader,
+		Executors:     []port.SkillExecutor{envInjector, gitSwitcher, scriptRunner},
+		CLIProfilers:  cliProfilers,
+		AuditLogger:   auditLogger,
+		ShellEmitter:  shellEmitter,
+	})
+
+	return orch, nil
+}

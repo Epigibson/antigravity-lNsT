@@ -1,0 +1,217 @@
+---
+title: "Quick Start"
+sidebarTitle: "Quick Start"
+description: "Instala el CLI de Nexus y haz tu primer switch en 5 minutos."
+---
+
+## Prerrequisitos
+
+<AccordionGroup>
+  <Accordion title="Go 1.22+" icon="golang">
+    Necesario para compilar el CLI.
+    ```bash
+    go version  # 1.22+
+    ```
+    Descarga: [go.dev/dl](https://go.dev/dl/)
+  </Accordion>
+  <Accordion title="Git" icon="git-alt">
+    ```bash
+    git --version
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Paso 1: Instalar el CLI
+
+<Tabs>
+  <Tab title="Windows (PowerShell)">
+    ```powershell
+    # Descargar y compilar
+    git clone https://github.com/Epigibson/nexus.git
+    cd nexus/core
+    go build -o nexus.exe ./cmd/nexus
+
+    # Instalar globalmente
+    $installDir = "$env:USERPROFILE\.nexus\bin"
+    New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+    Copy-Item nexus.exe "$installDir\nexus.exe" -Force
+
+    # Agregar al PATH (permanente, solo la primera vez)
+    $currentPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+    if ($currentPath -notlike "*\.nexus\bin*") {
+        [System.Environment]::SetEnvironmentVariable("Path", "$currentPath;$installDir", "User")
+    }
+    ```
+
+    <Warning>
+      Reinicia tu terminal después de agregar al PATH para que tome efecto.
+    </Warning>
+  </Tab>
+  <Tab title="macOS / Linux">
+    ```bash
+    # Descargar y compilar
+    git clone https://github.com/Epigibson/nexus.git
+    cd nexus/core
+    go build -o nexus ./cmd/nexus
+
+    # Instalar globalmente
+    mkdir -p ~/.nexus/bin
+    cp nexus ~/.nexus/bin/
+    chmod +x ~/.nexus/bin/nexus
+
+    # Agregar al PATH (añadir a ~/.bashrc o ~/.zshrc)
+    echo 'export PATH="$HOME/.nexus/bin:$PATH"' >> ~/.zshrc
+    source ~/.zshrc
+    ```
+  </Tab>
+</Tabs>
+
+Verifica la instalación:
+
+```bash
+nexus version
+# → Nexus v0.1.0
+```
+
+<Check>
+  Si ves `Nexus v0.1.0`, la instalación fue exitosa.
+</Check>
+
+## Paso 2: Crear cuenta y API Key
+
+<Steps>
+  <Step title="Registrarte en el Dashboard">
+    Ve a [nexus-production-a677.up.railway.app](https://nexus-production-a677.up.railway.app) y crea tu cuenta.
+  </Step>
+  <Step title="Crear un proyecto">
+    En el dashboard, crea un proyecto y agrega entornos (development, staging, production). Configura los CLI profiles (GitHub, AWS, etc.) y variables de entorno (API keys, secrets).
+  </Step>
+  <Step title="Generar una API Key">
+    Ve a **Configuración → API Keys → Generar Nueva Key**.
+
+    <Warning>
+      La key completa (`ag_live_...`) solo se muestra **una vez**. Cópiala antes de cerrar el modal.
+    </Warning>
+  </Step>
+</Steps>
+
+## Paso 3: Conectar el CLI
+
+```bash
+# Autenticarte con tu API key
+nexus login
+```
+
+```
+🔐 Nexus CLI — Login
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Generate an API key from your Dashboard:
+  → Settings → API Keys → Generate New Key
+
+Paste your API key: ag_live_xxxxxxxxxx...
+
+✅ Authenticated as Ricardo (hackminor@live.com.mx)
+📋 Plan: free
+
+Run 'nexus sync' to pull your projects from the cloud.
+```
+
+## Paso 4: Sincronizar proyectos
+
+```bash
+nexus sync
+```
+
+```
+🔄 Nexus Sync
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Authenticating... ✅ hackminor@live.com.mx
+  Pulling projects... ✅ 2 projects found
+
+📦 Cloud Projects:
+  ✅ Auto Hotel Luxor (auto-hotel-luxor)
+      └─ production (branch: main, 3 tools)
+      └─ development (branch: develop, 2 tools)
+  ✅ Natura Inventory (natura-inventory)
+      └─ production (branch: main, 2 tools)
+
+✅ Sync complete!
+```
+
+## Paso 5: ¡Hacer switch!
+
+```bash
+# Desde CUALQUIER directorio
+nexus switch auto-hotel-luxor --env production
+```
+
+```
+   ___         __  _                       _ __       
+  / _ | ___   / /_(_)__ _______ __  _____ (_) /___ __ 
+ / __ |/ _ \ / __/ / _ '/ __/ _ '/ |/ / -_) / __/ // /
+/_/ |_/_//_/ \__/_/\_, /_/  \_,_/|___/\__/_/\__/\_, / 
+                  /___/                         /___/  
+
+  ☁️  Cloud mode — fetching project 'auto-hotel-luxor'
+  🚀 Switching context → Auto Hotel Luxor / production
+
+  ─────────────────────────────────────────
+  ✅ gh → epigibson
+  ✅ aws → luxor-prod
+  ✅ supabase → linked
+  ✅ env vars → 4 variables set
+  📌 git branch — main
+  ─────────────────────────────────────────
+
+  ✅ Context switch complete!
+```
+
+<Check>
+  Ahora tu GitHub CLI, AWS, Supabase y todas las variables de entorno están configuradas para el proyecto correcto. Listo para desarrollar.
+</Check>
+
+## Comandos disponibles
+
+| Comando | Descripción |
+|---------|-------------|
+| `nexus login` | Autenticarte con tu API key |
+| `nexus sync` | Sincronizar proyectos del cloud |
+| `nexus status` | Ver estado de conexión |
+| `nexus switch <proyecto> --env <env>` | Cambiar contexto completo |
+| `nexus list` | Listar proyectos locales |
+| `nexus init` | Crear nexus.yaml local |
+| `nexus logout` | Desconectar del cloud |
+| `nexus version` | Ver versión |
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="'nexus' no se reconoce como comando">
+    Asegúrate de que `~/.nexus/bin` está en tu PATH y que reiniciaste la terminal después de instalarlo.
+
+    **Windows**: Verifica con `$env:Path -split ";" | Where-Object { $_ -like "*nexus*" }`
+
+    **macOS/Linux**: Verifica con `echo $PATH | tr ':' '\n' | grep nexus`
+  </Accordion>
+  <Accordion title="Authentication failed al hacer login">
+    - Verifica que copiaste la API key completa (empieza con `ag_live_`)
+    - Genera una nueva key desde el dashboard si la anterior expiró
+    - Verifica conexión a internet
+  </Accordion>
+  <Accordion title="'go' no se reconoce (conflicto con alias)">
+    Si tienes un alias de PowerShell que reemplaza `go` (por ejemplo, para `git checkout`):
+
+    ```powershell
+    # Renombra tu alias en $PROFILE
+    # Cambia: function go { ... }
+    # A:      function ggo { ... }
+    ```
+
+    O usa el path completo: `& "C:\Program Files\Go\bin\go.exe" build ...`
+  </Accordion>
+  <Accordion title="Error 500 al generar API Key">
+    Si ves un error interno al crear la key, espera 2 minutos para que Railway redeployee tras un push reciente.
+  </Accordion>
+</AccordionGroup>

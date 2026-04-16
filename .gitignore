@@ -1,0 +1,64 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+/core/bin/
+
+# Go
+/core/vendor/
+
+# Node.js
+node_modules/
+.next/
+.vercel/
+dist/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Environment & Secrets — NEVER COMMIT
+.env
+.env.local
+.env.*.local
+.env.production
+*.pem
+*.key
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Nexus configs and vault (contains sensitive tokens/passwords)
+.nexus/
+nexus.yaml
+.nexus.yaml
+
+# Generated binaries
+/core/nexus
+/core/nexus.exe
+# Supabase
+supabase/.temp/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+audit.jsonl
+
+# Mintlify
+.mintlify/
+
